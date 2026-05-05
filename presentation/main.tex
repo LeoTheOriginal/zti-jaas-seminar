@@ -1,0 +1,572 @@
+\documentclass[aspectratio=1610, polish]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[polish]{babel}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usepackage{listings}
+\usepackage{xcolor}
+\usetikzlibrary{patterns, positioning, arrows.meta, shapes.geometric, calc, fit, chains}
+
+\mode<beamer>{
+	\hypersetup{pdfpagemode=FullScreen}
+	\usetheme[parttitle=rightfooter]{AGH}
+}
+
+% =====================================================================
+% LISTING STYLES
+% =====================================================================
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+\definecolor{codeblue}{rgb}{0.13,0.29,0.53}
+
+\lstdefinestyle{javastyle}{
+	language=Java,
+	backgroundcolor=\color{backcolour},
+	commentstyle=\color{codegreen},
+	keywordstyle=\color{codeblue}\bfseries,
+	numberstyle=\tiny\color{codegray},
+	stringstyle=\color{codepurple},
+	basicstyle=\ttfamily\tiny,
+	breakatwhitespace=false,
+	breaklines=true,
+	captionpos=b,
+	keepspaces=true,
+	numbers=left,
+	numbersep=5pt,
+	showspaces=false,
+	showstringspaces=false,
+	tabsize=2,
+	morekeywords={LoginModule, LoginContext, Subject, Principal, Credential,
+	              CallbackHandler, Callback, NameCallback, PasswordCallback,
+	              LoginException, FailedLoginException, AccessController,
+	              Permission, PrivilegedAction, Configuration, AppConfigurationEntry,
+	              JaasAuthenticationProvider, DefaultJaasAuthenticationProvider,
+	              AuthorityGranter, InMemoryConfiguration, BCrypt, var},
+}
+
+\lstdefinestyle{confstyle}{
+	backgroundcolor=\color{backcolour},
+	basicstyle=\ttfamily\scriptsize,
+	breaklines=true,
+	keepspaces=true,
+	tabsize=2,
+	commentstyle=\color{codegreen},
+	keywordstyle=\color{codeblue}\bfseries,
+	morekeywords={required, requisite, sufficient, optional, debug},
+}
+
+\lstset{style=javastyle}
+
+% =====================================================================
+% METADATA
+% =====================================================================
+\author[D. Piotrowski]{Dawid Piotrowski}
+\date{\today}
+\title[JAAS]{JAAS\\Java Authentication and Authorization Service}
+\subtitle{Pluggable authentication w~ekosystemie Jakarta EE}
+\institute[AGH]{
+	Wydział Fizyki i~Informatyki Stosowanej\\
+	Akademia Górniczo-Hutnicza w~Krakowie\\[0.5em]
+	\footnotesize Seminarium -- Zaawansowane Techniki Internetowe
+}
+
+% =====================================================================
+\begin{document}
+
+\maketitle
+
+% ---------------------------------------------------------------------
+\begin{frame}{Plan prezentacji}
+	\tableofcontents
+\end{frame}
+
+% =====================================================================
+\section{Wprowadzenie}
+% =====================================================================
+
+\begin{frame}{Czym jest JAAS?}
+	\textbf{JAAS} -- Java Authentication and Authorization Service.
+
+	\vspace{0.5em}
+	Framework wbudowany w~platformę Java od wersji 1.4 (2002),
+	realizujący dwa filary modelu \textbf{AAA}:
+	\begin{itemize}
+		\item \textbf{A}uthentication -- kim~jesteś?
+		\item \textbf{A}uthorization -- co~możesz~robić?
+		\item (\textbf{A}udit -- kto~co~zrobił~-- nie należy do~JAAS wprost)
+	\end{itemize}
+
+	\vspace{0.5em}
+	\textbf{Kluczowe cechy:}
+	\begin{itemize}
+		\item \textit{Pluggable} -- wiele mechanizmów uwierzytelnienia
+		      przez ten sam interfejs
+		\item \textit{Stackable} -- moduły można łączyć (MFA~przez~konfigurację)
+		\item \textit{Standard} -- zdefiniowany przez JSR~196 i~dokumentację
+		      Oracle~\cite{OracleJAASRefGuide}
+	\end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Analogia: hotel}
+% =====================================================================
+
+\begin{frame}{Analogia: hotel z~poważną procedurą zameldowania}
+	\begin{columns}[T,onlytextwidth]
+		\column{0.55\textwidth}
+		\footnotesize
+		\textbf{Gość przybywa do recepcji.} Recepcjonista \emph{nie}
+		melduje sam~-- kieruje gościa do trzech stanowisk po~kolei,
+		zgodnie z~\emph{instrukcją dnia} od menedżera.
+
+		\vspace{0.4em}
+		\begin{itemize}\itemsep0.15em
+			\item \textbf{Ochroniarz} -- sprawdza dowód \emph{(zawsze!)}
+			\item \textbf{Weryfikator} -- sprawdza rezerwację
+			      \emph{(jeśli źle, odprowadza do wyjścia od~razu)}
+			\item \textbf{Fotograf} -- robi zdjęcie do gazetki
+			      \emph{(fajnie mieć, nie blokuje pobytu)}
+		\end{itemize}
+
+		\vspace{0.4em}
+		Po~przejściu \emph{wszystkich} stanowisk recepcjonista
+		\textbf{aktywuje opaskę} gościa: imię, status VIP, numer~pokoju
+		-- i~wręcza kartę-klucz.
+
+		\vspace{0.4em}
+		\textbf{Ważne:} gdyby \emph{którekolwiek} stanowisko powiedziało
+		,,nie''~-- opaska nie zostaje aktywowana, ewentualne wpisy zostają
+		wymazane. \textbf{Atomowo.}
+
+		\column{0.45\textwidth}
+		\centering
+		\begin{tikzpicture}[
+			node distance=0.32cm,
+			box/.style={rectangle, draw, rounded corners,
+			            minimum width=3.8cm, minimum height=0.55cm,
+			            font=\scriptsize, align=center, inner sep=2pt},
+			arr/.style={-{Latex}, thick, shorten >=1pt}
+		]
+			\node[box, fill=blue!15]                     (g)  {\textbf{Gość}};
+			\node[box, fill=yellow!20, below=of g]       (r)  {\textbf{Recepcjonista}\\\tiny czyta instrukcję dnia};
+			\node[box, fill=red!10, below=of r]          (s1) {1.~Ochroniarz \tiny[zawsze]};
+			\node[box, fill=red!10, below=of s1]         (s2) {2.~Weryfikator \tiny[stop on fail]};
+			\node[box, fill=red!10, below=of s2]         (s3) {3.~Fotograf \tiny[opcjonalny]};
+			\node[box, fill=green!15, below=of s3]       (b)  {\textbf{Opaska gościa} + klucz};
+
+			\draw[arr] (g)  -- (r);
+			\draw[arr] (r)  -- (s1);
+			\draw[arr] (s1) -- (s2);
+			\draw[arr] (s2) -- (s3);
+			\draw[arr] (s3) -- (b);
+		\end{tikzpicture}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Hotel $\leftrightarrow$ JAAS -- mapowanie}
+	\footnotesize
+	\begin{tabular}{@{} l l p{6cm} @{}}
+		\toprule
+		\textbf{Hotel} & \textbf{JAAS} & \textbf{Komentarz} \\
+		\midrule
+		Gość                  & aplikacja                    & ten kto wywołuje \texttt{LoginContext.login()} \\
+		Recepcjonista         & \texttt{LoginContext}        & wie jak iterować po stosie i~interpretować flagi \\
+		Instrukcja dnia       & \texttt{Configuration}       & deklaruje stos modułów (\texttt{jaas.conf} lub w~kodzie) \\
+		Stanowisko            & \texttt{LoginModule}         & jeden mechanizm uwierzytelniania \\
+		Reguła stanowiska     & \emph{flaga kontroli}        & \texttt{REQUIRED} / \texttt{REQUISITE} / \texttt{SUFFICIENT} / \texttt{OPTIONAL} \\
+		Sposób pytania        & \texttt{CallbackHandler}     & abstrakcja UI (formularz, konsola, gRPC, ...) \\
+		\midrule
+		Opaska gościa         & \texttt{Subject}             & \textbf{kontener} na tożsamości i~poświadczenia \\
+		Wpisy na opasce       & \texttt{Principal}-e         & \texttt{UserPrincipal[admin]}, \texttt{RolePrincipal[ADMIN]}, ... \\
+		Karta-klucz           & \texttt{Credential}          & dowód tożsamości (hasło, token, certyfikat) \\
+		\midrule
+		Aktywacja opaski      & \texttt{commit()}            & faza~2: wpisy lądują w~Subject \\
+		Wymazanie wpisów      & \texttt{abort()}             & ,,rollback'' gdy stos padł \\
+		\bottomrule
+	\end{tabular}
+
+	\vspace{0.4em}
+	\scriptsize
+	\textit{Przez całą resztę prezentacji wracamy do tego mapowania -- jeśli
+	pojęcie JAAS-owe wyda się abstrakcyjne, wróć do hotelu.}
+\end{frame}
+
+% =====================================================================
+\section{Model pojęciowy}
+% =====================================================================
+
+\begin{frame}{Cztery fundamentalne pojęcia}
+	\centering
+	\begin{tikzpicture}[
+		node distance=1cm and 1.3cm,
+		box/.style={rectangle, draw, rounded corners, minimum width=2.8cm,
+		            minimum height=1cm, font=\small, align=center},
+		label/.style={font=\scriptsize\itshape, text=gray}
+	]
+		\node[box, fill=blue!15] (subject) {\textbf{Subject}\\\scriptsize kontener (= opaska)};
+		\node[box, fill=green!15, right=of subject] (principal) {\textbf{Principal}\\\scriptsize tożsamość (= wpis)};
+		\node[box, fill=orange!15, below=of subject] (credential) {\textbf{Credential}\\\scriptsize dowód (= klucz)};
+		\node[box, fill=red!15, below=of principal] (permission) {\textbf{Permission}\\\scriptsize uprawnienie};
+
+		\draw[-{Latex}] (subject) -- (principal) node[midway, above, label] {zawiera};
+		\draw[-{Latex}] (subject) -- (credential) node[midway, left, label] {posiada};
+		\draw[-{Latex}] (principal) -- (permission) node[midway, right, label] {ma przypisane};
+	\end{tikzpicture}
+
+	\vspace{0.6em}
+	\scriptsize
+	\textbf{Kluczowa obserwacja:} \emph{Subject} to \textbf{nie} jest user.
+	To \textbf{kontener} na tożsamości i~poświadczenia uwierzytelnionej
+	encji wykonawczej -- to może być user, proces, system zewnętrzny,
+	cokolwiek z~potwierdzoną tożsamością.
+\end{frame}
+
+\begin{frame}[fragile]{Subject i~Principal -- struktura}
+\begin{lstlisting}
+public final class Subject implements Serializable {
+    private final Set<Principal>  principals;         // tozsamosci
+    private final Set<Object>     publicCredentials;  // certyfikaty, tokeny
+    private final Set<Object>     privateCredentials; // hasla, klucze prywatne
+}
+\end{lstlisting}
+
+	\vspace{0.3em}
+	Jeden \emph{Subject} może zawierać \textbf{wiele principalów} różnego typu:
+
+	\vspace{0.3em}
+	\begin{table}
+		\scriptsize
+		\begin{tabular}{@{} l l l @{}}
+			\toprule
+			\textbf{Typ} & \textbf{Przykład} & \textbf{Źródło} \\
+			\midrule
+			\texttt{UserPrincipal}     & \texttt{dawid.piotrowski}    & LoginModule bazodanowy \\
+			\texttt{RolePrincipal}     & \texttt{ROLE\_ADMIN}         & lookup w~bazie \\
+			\texttt{KerberosPrincipal} & \texttt{user@REALM.COM}      & Kerberos ticket \\
+			\texttt{X500Principal}     & \texttt{CN=Alice,O=AGH}      & Certyfikat X.509 \\
+			\bottomrule
+		\end{tabular}
+	\end{table}
+
+	\vspace{0.3em}
+	\scriptsize
+	\textbf{Public credentials} -- udostępniane swobodnie. \textbf{Private} --
+	chronione przez \texttt{AuthPermission("getPrivateCredentials")}.
+	\emph{Autoryzacja} bazuje na typie \emph{i}~wartości principala.
+\end{frame}
+
+% =====================================================================
+\section{Uwierzytelnianie -- flow}
+% =====================================================================
+
+\begin{frame}{Two-phase commit w~LoginModule}
+	Interfejs \texttt{LoginModule} wymusza \textbf{dwufazowy protokół}:
+
+	\vspace{0.5em}
+	\begin{enumerate}
+		\item \textbf{Phase 1 -- \texttt{login()}}\\
+		      Weryfikacja poświadczeń. \emph{Nie modyfikuje Subject.}
+		      \begin{itemize}
+			      \item Sukces $\Rightarrow$ \texttt{return true}
+			      \item Brak pewności $\Rightarrow$ \texttt{return false}
+			      \item Błąd $\Rightarrow$ \texttt{throw LoginException}
+		      \end{itemize}
+		\item \textbf{Phase 2 -- \texttt{commit()}}\\
+		      \textbf{Po zatwierdzeniu całego stacka} dodaje principals
+		      i~credentials do Subject.
+	\end{enumerate}
+
+	\vspace{0.5em}
+	\textbf{Dlaczego two-phase?}\\
+	Stack modułów (np.\ DB + TOTP) musi być zatwierdzony w~całości lub odrzucony.
+	Analogia do transakcji: \texttt{commit()} / \texttt{abort()}.
+
+	\vspace{0.3em}
+	\scriptsize
+	\emph{Przykład:} DB~login przeszedł, ale TOTP się nie zgadza
+	$\to$ \texttt{abort()} na obu modułach $\to$ Subject pusty.
+\end{frame}
+
+\begin{frame}[fragile]{Implementacja custom LoginModule}
+\begin{lstlisting}
+public class DatabaseLoginModule implements LoginModule {
+    private Subject subject; private CallbackHandler handler;
+    private String username; private boolean authenticated;
+
+    public void initialize(Subject s, CallbackHandler h,
+            Map<String,?> sharedState, Map<String,?> options) {
+        this.subject = s; this.handler = h;
+    }
+
+    public boolean login() throws LoginException {
+        var nc = new NameCallback("user: ");
+        var pc = new PasswordCallback("pass: ", false);
+        handler.handle(new Callback[]{nc, pc});
+
+        User user = userRepo.findByUsername(nc.getName())
+            .orElseThrow(FailedLoginException::new);
+        if (!BCrypt.checkpw(new String(pc.getPassword()), user.getHash())) {
+            throw new FailedLoginException("invalid credentials");
+        }
+        this.username = user.getUsername();
+        this.authenticated = true;
+        return true;
+    }
+
+    public boolean commit() {
+        if (authenticated) subject.getPrincipals().add(new UserPrincipal(username));
+        return authenticated;
+    }
+    public boolean abort()  { authenticated = false; return true; }
+    public boolean logout() { subject.getPrincipals().clear(); return true; }
+}
+\end{lstlisting}
+\end{frame}
+
+% =====================================================================
+\section{Stackowanie modułów i~MFA}
+% =====================================================================
+
+\begin{frame}[fragile]{Konfiguracja stacka -- jaas.conf}
+\begin{lstlisting}[style=confstyle]
+zti-jaas-demo {
+    pl.agh.zti.jaasdemo.jaas.BcryptDbLoginModule  required;
+    pl.agh.zti.jaasdemo.jaas.TotpLoginModule      requisite;
+    pl.agh.zti.jaasdemo.jaas.AuditLoginModule     optional;
+};
+
+KafkaBroker {
+    org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="admin" password="secret";
+};
+\end{lstlisting}
+
+	\vspace{0.5em}
+	\textbf{Struktura:}
+	\begin{itemize}
+		\item Nazwa sekcji (\texttt{zti-jaas-demo}) = argument konstruktora
+		      \texttt{LoginContext("zti-jaas-demo")}
+		\item Lista modułów + flaga kontroli
+		\item Opcjonalne parametry \texttt{klucz=wartość} przekazywane
+		      przez \texttt{Map<String,?> options}
+	\end{itemize}
+\end{frame}
+
+\begin{frame}{Flagi kontroli -- semantyka stacka}
+	\begin{table}
+		\small
+		\begin{tabular}{@{} l p{6cm} c @{}}
+			\toprule
+			\textbf{Flaga} & \textbf{Zachowanie} & \textbf{Kontynuacja?} \\
+			\midrule
+			\texttt{required}   & Musi się udać; stack kontynuuje niezależnie & TAK \\
+			\texttt{requisite}  & Musi się udać; fail $\to$ natychmiastowy stop & \emph{warunkowa} \\
+			\texttt{sufficient} & Sukces $\to$ natychmiastowy OK; fail $\to$ stack leci dalej & \emph{warunkowa} \\
+			\texttt{optional}   & Może fail; nie wpływa na wynik jeśli inne OK & TAK \\
+			\bottomrule
+		\end{tabular}
+	\end{table}
+
+	\vspace{0.5em}
+	\textbf{Reguła końcowa:}
+	\begin{itemize}
+		\item Overall \texttt{SUCCESS} $\iff$ wszystkie \texttt{required}
+		      i~\texttt{requisite} OK
+		      \textbf{oraz} przynajmniej jeden \texttt{required/requisite/sufficient/optional}
+		      OK
+		\item Inaczej $\to$ \texttt{LoginException}
+	\end{itemize}
+\end{frame}
+
+\begin{frame}{REQUIRED \emph{vs} REQUISITE -- kiedy której?}
+	\footnotesize
+	Obie flagi mówią ,,\emph{musisz przejść}'', ale różnią się
+	\textbf{tym, co dzieje się z~resztą stosu po~fail-u}.
+
+	\vspace{0.4em}
+	\begin{tabular}{@{} l p{4.4cm} p{4.4cm} @{}}
+		\toprule
+		& \textbf{REQUIRED}                      & \textbf{REQUISITE} \\
+		\midrule
+		Fail $\to$ stos & kontynuuje do~końca       & przerywa \emph{natychmiast} \\
+		Werdykt na fail & FAIL (na końcu)           & FAIL (od~razu) \\
+		\midrule
+		\textbf{Zaleta}
+		  & ukrywa timing-em \emph{na którym kroku} padło (anti-enumeration, anti-timing)
+		  & oszczędza cykli; audit log nie zaśmiecony bezsensownymi modułami \\
+		\textbf{Wada}
+		  & marnowanie cykli na pewny fail
+		  & ujawnia czasem odpowiedzi, że padło \emph{wcześnie}; więcej info dla atakującego \\
+		\textbf{Kiedy}
+		  & I~czynnik (BCrypt) -- bezpieczeństwo informacyjne $>$ wydajność
+		  & II~czynnik (TOTP) -- po~fail-u nie ma sensu wołać kolejnych \\
+		\bottomrule
+	\end{tabular}
+
+	\vspace{0.4em}
+	\textbf{W~AGH-Vault:} \texttt{BcryptDbLoginModule} = REQUIRED
+	(zawsze przebiega), \texttt{TotpLoginModule} = REQUISITE
+	(fail $\to$ stop, audit dostaje \emph{jeden} wpis ,,aborted by stack''
+	zamiast trzech).
+\end{frame}
+
+\begin{frame}[fragile]{MFA przez konfigurację}
+	\textbf{Scenariusz:} system produkcyjny z~uwierzytelnianiem bazodanowym.
+	Compliance wymaga \emph{drugiego składnika}.
+
+	\vspace{0.5em}
+	\textbf{Klasyczne podejście:} przepisać warstwę autentykacji,
+	zmodyfikować endpointy, zaktualizować klienta, testować regresje.
+
+	\vspace{0.5em}
+	\textbf{JAAS:}
+\begin{lstlisting}[style=confstyle]
+zti-jaas-demo {
+    BcryptDbLoginModule  required;
+    TotpLoginModule      required;  // <-- dodane, koniec
+};
+\end{lstlisting}
+
+	\vspace{0.5em}
+	\textbf{Co zyskujemy:}
+	\begin{itemize}
+		\item MFA = zmiana w~jednym pliku konfiguracyjnym
+		\item Brak dotknięcia kodu aplikacji
+		\item Ops może włączyć/wyłączyć MFA w~środowisku dev/prod
+		      bez rebuildu
+		\item Łatwa eskalacja do~3FA (dodać kolejny moduł)
+	\end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Demo: zti-jaas-demo}
+% =====================================================================
+
+\begin{frame}{AGH-Vault -- aplikacja \texttt{zti-jaas-demo}}
+	\textbf{Repozytorium:} \texttt{github.com/LeoTheOriginal/zti-jaas-demo}\\
+	\textbf{Stack:} Spring Boot 3.4 · Spring Security 6 · JPA + H2 in-memory ·
+	Docker · BCrypt · TOTP (RFC 6238) · AES (Spring Crypto).
+
+	\vspace{0.4em}
+	\textbf{Co robi aplikacja:} mini menedżer sekretów -- każdy użytkownik
+	trzyma swoje notatki (np.\ kody dostępu, klucze API), \emph{treść
+	szyfrowana AES} przed zapisem do bazy. Admin widzi statystyki i~audit
+	log. \textbf{JAAS chroni dostęp} do~tych zasobów, a~jeden z~modułów stacka
+	\textbf{produkuje} audit log.
+
+	\vspace{0.4em}
+	\textbf{Trzy LoginModule w~stacku:}
+	\begin{itemize}
+		\item \texttt{BcryptDbLoginModule} \textbf{(REQUIRED)} -- pierwszy
+		      czynnik, BCrypt z~bazy
+		\item \texttt{TotpLoginModule} \textbf{(REQUISITE)} -- drugi czynnik
+		      RFC 6238, custom \texttt{TotpCallback}; pass-through dla kont bez MFA
+		\item \texttt{AuditLoginModule} \textbf{(OPTIONAL)} -- zapisuje próbę
+		      logowania (\texttt{commit()}/\texttt{abort()}) do tabeli
+		      \texttt{login\_audit}
+	\end{itemize}
+\end{frame}
+
+\begin{frame}{Architektura uwierzytelniania}
+	\centering
+	\begin{tikzpicture}[
+		node distance=0.22cm,
+		box/.style={rectangle, draw, rounded corners, minimum width=5.4cm,
+		            minimum height=0.5cm, font=\scriptsize, align=center,
+		            inner sep=2pt},
+		arr/.style={-{Latex}, thick, shorten >=1pt, shorten <=1pt}
+	]
+		\node[box, fill=blue!15]                  (req)  {POST \texttt{/api/auth/login} \tiny\{user, pass, totp\}};
+		\node[box, fill=yellow!20, below=of req]  (prov) {\texttt{JaasMfaAuthenticationProvider}};
+		\node[box, fill=orange!15, below=of prov] (lc)   {\texttt{LoginContext("zti-jaas-demo")}};
+		\node[box, fill=red!10,    below=of lc]   (m1)   {\texttt{BcryptDbLoginModule} -- REQUIRED};
+		\node[box, fill=red!10,    below=of m1]   (m2)   {\texttt{TotpLoginModule} -- REQUISITE};
+		\node[box, fill=red!10,    below=of m2]   (m3)   {\texttt{AuditLoginModule} -- OPTIONAL};
+		\node[box, fill=green!15,  below=of m3]   (sub)  {\texttt{Subject} \{UserPrincipal, RolePrincipal*\}};
+		\node[box, fill=gray!15,   below=of sub]  (ctx)  {SecurityContext $\to$ HttpSession};
+
+		\draw[arr] (req)  -- (prov);
+		\draw[arr] (prov) -- (lc);
+		\draw[arr] (lc)   -- (m1);
+		\draw[arr] (m1)   -- (m2);
+		\draw[arr] (m2)   -- (m3);
+		\draw[arr] (m3)   -- (sub);
+		\draw[arr] (sub)  -- (ctx);
+	\end{tikzpicture}
+
+	\vspace{0.1em}
+	\tiny
+	\textbf{REQUIRED} BCrypt musi przejść.
+	\textbf{REQUISITE} fail TOTP $\to$ stop natychmiast.
+	\textbf{OPTIONAL} audit zawsze zapisuje, nie wpływa na wynik.
+\end{frame}
+
+\begin{frame}{Live demo -- scenariusze (UI \texttt{localhost:8080})}
+	\footnotesize
+	\textbf{Konta seedowane:}
+	\texttt{user/user} (bez TOTP) \,$|$\, \texttt{admin/admin} z~TOTP
+	(sekret \texttt{JBSWY3DPEHPK3PXP}).
+
+	\vspace{0.4em}
+	\textbf{Cztery kroki:}
+	\begin{enumerate}\itemsep0.15em
+		\item \texttt{user/user} $\to$ 200, widzi swoje notatki (AES-deszyfrowane).
+		\item \texttt{admin/admin} \emph{bez} TOTP
+		      $\to$ \textbf{401 ,,TOTP code required''} (REQUISITE = stop).
+		\item \texttt{admin/admin} + TOTP $\to$ panel admina: statystyki,
+		      \textbf{audit log} (kroki 1--2 są w~nim widoczne), lista kont z~flagą MFA.
+		\item Dodanie notatki $\to$ \texttt{H2 console} pokazuje
+		      \texttt{content\_cipher} jako ciąg hex (AES-CBC).
+	\end{enumerate}
+
+	\vspace{0.4em}
+	\scriptsize
+	\textbf{Punkt kulminacyjny:} audit log produkuje
+	\texttt{AuditLoginModule (OPTIONAL)} -- bez aspektu, filtra,
+	interceptora.
+\end{frame}
+
+
+% =====================================================================
+\section{Podsumowanie}
+% =====================================================================
+
+\begin{frame}{Kluczowe wnioski}
+	\begin{itemize}
+		\item \textbf{JAAS} = \emph{pluggable authentication} w~Javie:
+		      moduły łączone w~stack przez konfigurację.
+		\item \textbf{MFA przez konfigurację} -- ops-friendly,
+		      bez zmian w~kodzie aplikacji.
+		\item \textbf{AGH-Vault} pokazuje to dosłownie: 3 moduły
+		      (\texttt{REQUIRED} BCrypt, \texttt{REQUISITE} TOTP,
+		      \texttt{OPTIONAL} Audit) realizują uwierzytelnianie,
+		      MFA i~obserwowalność -- każdy w~osobnej, wymienialnej klasie.
+		\item \textbf{Two-phase commit} zapewnia atomowość całego stacka.
+		\item \texttt{REQUIRED} vs \texttt{REQUISITE} to świadomy wybór
+		      między \emph{bezpieczeństwem informacyjnym} a~\emph{wydajnością}.
+	\end{itemize}
+\end{frame}
+
+\begin{frame}{}
+	\vfill
+	\begin{center}
+		{\Huge \textbf{Dziękuję za uwagę}}
+
+		\vspace{1.2cm}
+		{\large Dawid Piotrowski}
+	\end{center}
+	\vfill
+\end{frame}
+
+% =====================================================================
+\begin{frame}[allowframebreaks]{Bibliografia}
+	\bibliographystyle{plain}
+	\bibliography{bibliography}
+\end{frame}
+
+\end{document}

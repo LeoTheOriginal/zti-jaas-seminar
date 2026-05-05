@@ -1,0 +1,754 @@
+\documentclass{common/sprawozdanie-agh}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{color}
+\usepackage{array}
+
+\graphicspath{{common/}{figures/}}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    urlcolor=blue!60!black,
+    citecolor=blue!60!black
+}
+
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, calc, matrix, fit}
+
+% =====================================================================
+% LISTING STYLES
+% =====================================================================
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+\definecolor{codeblue}{rgb}{0.13,0.29,0.53}
+
+\lstdefinestyle{javastyle}{
+    language=Java,
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{codeblue}\bfseries,
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=left,
+    numbersep=5pt,
+    showspaces=false,
+    showstringspaces=false,
+    tabsize=2,
+    morekeywords={LoginModule, LoginContext, Subject, Principal, Credential,
+                  CallbackHandler, Callback, NameCallback, PasswordCallback,
+                  LoginException, FailedLoginException, AccessController,
+                  PrivilegedAction, Configuration, AppConfigurationEntry,
+                  JaasAuthenticationProvider, DefaultJaasAuthenticationProvider,
+                  AuthorityGranter, InMemoryConfiguration, BCrypt, var,
+                  UserRepository, BcryptDbLoginModule, TotpLoginModule,
+                  UserPrincipal, RolePrincipal, Bean, Configuration,
+                  EnableWebSecurity, SecurityFilterChain, ProviderManager,
+                  AuthenticationManager, TimeProvider, Totp,
+                  TotpCallback, MfaAuthenticationToken, JaasMfaAuthenticationProvider,
+                  AppUser, AppUserRepository, TotpService, BCryptPasswordEncoder},
+}
+
+\lstdefinestyle{bashstyle}{
+    language=bash,
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=none,
+    showspaces=false,
+    showstringspaces=false,
+    tabsize=2,
+    morekeywords={mvn, mvnw, docker, docker-compose, psql, curl, git, java, node, npm, yarn, oathtool, python},
+}
+
+\lstdefinestyle{confstyle}{
+    backgroundcolor=\color{backcolour},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    keepspaces=true,
+    tabsize=2,
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{codeblue}\bfseries,
+    morekeywords={required, requisite, sufficient, optional, debug,
+                  spring, datasource, url, username, password, jpa, hibernate},
+}
+
+\lstset{style=javastyle}
+
+% =====================================================================
+% METADATA
+% =====================================================================
+\przedmiot{Zaawansowane Techniki Internetowe}
+\wydzial{Fizyki i~Informatyki Stosowanej}
+\kierunek{Informatyka Stosowana}
+\tytul{JAAS -- Java Authentication and Authorization Service}
+\podtytul{Instrukcja uruchomienia przykładowej aplikacji \texttt{zti-jaas-demo}}
+\autor{Dawid Piotrowski}
+\data{\today}
+
+\begin{document}
+
+\stronatytulowa
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Wprowadzenie}
+% =====================================================================
+
+Niniejszy dokument towarzyszy seminarium z~przedmiotu
+\textit{Zaawansowane Techniki Internetowe} poświęconemu technologii
+\textbf{JAAS} (Java Authentication and Authorization
+Service)~\cite{OracleJAASRefGuide}. Opisuje on
+sposób uruchomienia i~weryfikacji przykładowej aplikacji
+\texttt{zti-jaas-demo} -- mini menedżera sekretów ,,\textbf{AGH-Vault}'',
+w~której JAAS pełni rolę warstwy uwierzytelnienia zintegrowanej ze
+Spring~Security~6 i~prezentuje praktyczne stackowanie \emph{trzech}
+modułów uwierzytelniających.
+
+\subsection{Cel dokumentu}
+
+Czytelnik, który podąży za~niniejszą instrukcją:
+
+\begin{enumerate}[leftmargin=*]
+    \item uruchomi aplikację lokalnie -- przez Maven Wrapper lub Docker
+          Compose;
+    \item zweryfikuje scenariusze logowania pokazujące semantykę flag
+          \texttt{REQUIRED}, \texttt{REQUISITE} i~\texttt{OPTIONAL} w~stacku JAAS;
+    \item włączy drugi czynnik uwierzytelnienia (TOTP, RFC~6238)
+          dla~konta wybranego użytkownika;
+    \item utworzy własne sekrety w~aplikacji (notatki szyfrowane AES) i~obejrzy
+          panel administratora ze~statystykami oraz \emph{audit logiem}
+          generowanym przez trzeci moduł stacka;
+    \item zrozumie, jak \texttt{LoginModule}, \texttt{Configuration}
+          i~\texttt{Subject} wpinają się we Spring~Security przez
+          warstwę \texttt{AuthenticationProvider}.
+\end{enumerate}
+
+\subsection{Kontekst i~motywacja}
+
+\textbf{AGH-Vault} to mini menedżer sekretów: każdy zalogowany użytkownik
+może tworzyć własne notatki (np.\ kody dostępu, klucze API), których treść
+jest \emph{szyfrowana po~stronie serwera} (AES, klucz pochodny od~hasła
+aplikacji) przed zapisem do~bazy. Administrator ma dodatkowy panel ze
+statystykami, listą kont i~audit logiem prób logowania. JAAS służy w~tej
+aplikacji do~trzech rzeczy jednocześnie:
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{uwierzytelnienia} (\texttt{BcryptDbLoginModule}),
+    \item \textbf{wymuszenia drugiego czynnika} dla~kont z~włączoną
+          \emph{adresową} flagą MFA (\texttt{TotpLoginModule}),
+    \item \textbf{obserwowalności} -- każda próba logowania (udana lub nie)
+          trafia do~tabeli \texttt{login\_audit} bez~ingerencji w~kontrolery
+          (\texttt{AuditLoginModule}).
+\end{enumerate}
+
+Wybór technologii odpowiada zakresowi przedmiotu: aplikacja webowa
+z~warstwą REST, kontener Docker, persystencja przez JPA, użycie
+adnotacji Spring (\texttt{@SpringBootApplication}, \texttt{@RestController},
+\texttt{@Bean}). Nakładkę JAAS dołożono tak, aby pokazać, że framework
+pluggable~authentication nie jest reliktem -- może być integrowany ze
+współczesnym Spring~Security~6 bez większego tarcia.
+
+\subsection{Struktura repozytorium}
+
+Repozytorium znajduje się pod adresem:
+\begin{center}
+\url{https://github.com/LeoTheOriginal/zti-jaas-demo}
+\end{center}
+
+\begin{lstlisting}[style=bashstyle]
+zti-jaas-demo/
+|-- pom.xml                 # Spring Boot 3.4.1, JPA, Security, totp-1.7.1
+|-- mvnw, mvnw.cmd, .mvn/   # Maven Wrapper (build bez globalnego mvn)
+|-- Dockerfile              # multi-stage build (maven + eclipse-temurin-17-jre)
+|-- docker-compose.yml      # jeden serwis "app", port 8080
+|-- README.md
+|-- src/main/java/pl/agh/zti/jaasdemo/
+|   |-- JaasDemoApplication.java
+|   |-- domain/
+|   |   |-- AppUser.java                # encja JPA (login + bcrypt + role + totp_secret)
+|   |   |-- AppUserRepository.java
+|   |   |-- Note.java                   # encja notatki (vault) z polem content_cipher
+|   |   |-- NoteRepository.java
+|   |   |-- NoteEncryptor.java          # AES wrapper na Encryptors.text
+|   |   |-- LoginAudit.java             # encja wpisu audit
+|   |   |-- LoginAuditRepository.java
+|   |   |-- TotpService.java            # wrapper na dev.samstevens.totp
+|   |   `-- Seeder.java                 # konta + 4 notatki przy starcie
+|   |-- jaas/
+|   |   |-- BcryptDbLoginModule.java    # I czynnik   (REQUIRED)
+|   |   |-- TotpLoginModule.java        # II czynnik  (REQUISITE)
+|   |   |-- AuditLoginModule.java       # III czynnik (OPTIONAL)
+|   |   |-- TotpCallback.java           # custom Callback
+|   |   |-- UserPrincipal.java
+|   |   `-- RolePrincipal.java
+|   |-- security/
+|   |   |-- SecurityConfig.java         # FilterChain + JAAS Configuration (3 modules)
+|   |   |-- MfaAuthenticationToken.java
+|   |   `-- JaasMfaAuthenticationProvider.java
+|   `-- web/
+|       |-- AuthController.java         # /api/auth/{login,me,logout}
+|       |-- NoteController.java         # /api/notes/**     (ROLE_USER)
+|       |-- AdminController.java        # /api/admin/{stats,audit,users} (ROLE_ADMIN)
+|       `-- TotpController.java         # /api/totp/enroll
+`-- src/main/resources/
+    |-- application.yml
+    `-- static/
+        `-- index.html                  # vanilla JS SPA (AGH-Vault UI)
+\end{lstlisting}
+
+% =====================================================================
+\section{Wymagania techniczne}
+% =====================================================================
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{} l l l @{}}
+\toprule
+\textbf{Komponent} & \textbf{Wersja} & \textbf{Uwagi} \\
+\midrule
+JDK                & 17 (LTS)        & Eclipse Temurin lub Oracle \\
+Maven              & 3.9+ (lub Wrapper) & projekt zawiera \texttt{mvnw} \\
+Docker             & 24+ (opcjonalnie)  & dla wariantu kontenerowego \\
+Docker Compose     & V2 plugin       & wbudowany w~Docker Desktop \\
+Aplikacja TOTP     & dowolna         & Google Authenticator, FreeOTP, Authy \\
+\texttt{curl}      & dowolny         & do scenariuszy z~wiersza poleceń \\
+\bottomrule
+\end{tabular}
+\caption{Wymagane środowisko. Wystarczy \emph{albo}~Maven (wariant~A),
+\emph{albo}~Docker (wariant~B); oba nie~są potrzebne równocześnie.}
+\end{table}
+
+Kontrola wymagań:
+
+\begin{lstlisting}[style=bashstyle]
+$ java  -version    # openjdk 17.x.y
+$ ./mvnw -v         # Apache Maven 3.9.x, Java 17
+$ docker -v         # Docker 24.x  (opcjonalnie)
+\end{lstlisting}
+
+% =====================================================================
+\section{Pobranie repozytorium}
+% =====================================================================
+
+\begin{lstlisting}[style=bashstyle]
+$ git clone https://github.com/LeoTheOriginal/zti-jaas-demo.git
+$ cd zti-jaas-demo
+\end{lstlisting}
+
+Repozytorium jest \textbf{prywatne} -- konto na~GitHubie z~uprawnieniem
+do~odczytu, lub uwierzytelnione \texttt{gh~CLI}, jest wymagane.
+
+% =====================================================================
+\section{Uruchomienie -- wariant A: Maven}
+% =====================================================================
+
+Z~poziomu katalogu projektu:
+
+\begin{lstlisting}[style=bashstyle]
+# Linux / macOS / WSL
+$ ./mvnw spring-boot:run
+
+# Windows PowerShell / cmd
+> .\mvnw.cmd spring-boot:run
+\end{lstlisting}
+
+Po~kilku sekundach w~konsoli pojawi się linia w~rodzaju:
+
+\begin{lstlisting}[style=bashstyle]
+Started JaasDemoApplication in 4.872 seconds (process running for 5.103)
+Seeded users: user/user (single factor),
+    admin/admin + TOTP secret=JBSWY3DPEHPK3PXP
+\end{lstlisting}
+
+Aplikacja słucha na \texttt{http://localhost:8080}. Konsola H2 (do podglądu
+tabeli \texttt{app\_user}) jest dostępna pod \texttt{/h2}; JDBC URL:
+\texttt{jdbc:h2:mem:jaasdemo}, użytkownik \texttt{sa}, hasło puste.
+
+% =====================================================================
+\section{Uruchomienie -- wariant B: Docker}
+% =====================================================================
+
+\begin{lstlisting}[style=bashstyle]
+$ docker compose up --build
+\end{lstlisting}
+
+Pierwszy build trwa \textasciitilde2~minuty (pobranie obrazu Mavena,
+zależności Spring Boot). Kolejne uruchomienia korzystają z~cache.
+
+Zatrzymanie:
+
+\begin{lstlisting}[style=bashstyle]
+$ docker compose down
+\end{lstlisting}
+
+% =====================================================================
+\section{Konfiguracja JAAS w~kodzie}
+% =====================================================================
+
+Plik \texttt{src/main/java/pl/agh/zti/jaasdemo/security/SecurityConfig.java}
+zawiera kompletną konfigurację JAAS jako \texttt{@Bean}. Nie używamy
+zewnętrznego pliku \texttt{jaas.conf}: sekrety i~funkcje (np. \texttt{userLookup},
+\texttt{passwordEncoder}) są wstrzykiwane przez \texttt{Map options}, co
+jest praktyką zgodną z~12-factor (brak ścieżek systemowych w~konfiguracji).
+
+\begin{lstlisting}
+@Bean
+public Configuration jaasConfiguration(
+        AppUserRepository users,
+        PasswordEncoder encoder,
+        TotpService totp,
+        LoginAuditRepository auditRepo) {
+
+    Function<String, Optional<AppUser>> userLookup = users::findByUsername;
+    BiFunction<String, String, Boolean> totpVerifier = totp::verify;
+
+    Map<String, Object> bcryptOptions = new HashMap<>();
+    bcryptOptions.put("userLookup",      userLookup);
+    bcryptOptions.put("passwordEncoder", encoder);
+    bcryptOptions.put("debug",           "true");
+
+    Map<String, Object> totpOptions = new HashMap<>();
+    totpOptions.put("userLookup",        userLookup);
+    totpOptions.put("totpVerifier",      totpVerifier);
+    totpOptions.put("debug",             "true");
+
+    Map<String, Object> auditOptions = new HashMap<>();
+    auditOptions.put("auditRepo",        auditRepo);
+
+    AppConfigurationEntry[] entries = new AppConfigurationEntry[] {
+        new AppConfigurationEntry(
+            BcryptDbLoginModule.class.getName(),
+            AppConfigurationEntry.LoginModuleControlFlag.REQUIRED,
+            bcryptOptions),
+        new AppConfigurationEntry(
+            TotpLoginModule.class.getName(),
+            AppConfigurationEntry.LoginModuleControlFlag.REQUISITE,
+            totpOptions),
+        new AppConfigurationEntry(
+            AuditLoginModule.class.getName(),
+            AppConfigurationEntry.LoginModuleControlFlag.OPTIONAL,
+            auditOptions)
+    };
+    return new Configuration() {
+        @Override
+        public AppConfigurationEntry[] getAppConfigurationEntry(String name) {
+            return "zti-jaas-demo".equals(name) ? entries : null;
+        }
+    };
+}
+\end{lstlisting}
+
+\subsection{Trzy moduły, trzy różne flagi}
+
+\begin{itemize}[leftmargin=*]
+    \item \texttt{BcryptDbLoginModule} z~flagą \texttt{REQUIRED} -- BCrypt
+          \emph{musi} przejść; jeśli się nie powiedzie, stack i~tak
+          przebiegnie do~końca, zwracając ostatecznie błąd. Zapobiega to
+          rozróżnieniu po~czasie odpowiedzi, w~którym kroku stack
+          padł~\cite{OWASPAuthCheatSheet}.
+    \item \texttt{TotpLoginModule} z~flagą \texttt{REQUISITE} -- gdy
+          drugi czynnik wymagany przez konto \emph{nie} się zgadza, stack
+          natychmiast przerywa się fail-em. Następne moduły nie są
+          wywoływane (oszczędność cykli i~brak zapisu audit dla
+          ,,połowicznie udanej'' próby).
+    \item \texttt{AuditLoginModule} z~flagą \texttt{OPTIONAL} -- moduł
+          rejestruje próbę logowania w~tabeli \texttt{login\_audit}
+          (przez \texttt{commit()} dla sukcesu, \texttt{abort()} dla
+          niepowodzenia). Flaga \texttt{OPTIONAL} oznacza, że nawet jeśli
+          moduł audit padnie (np.~baza nie odpowiada), \emph{decyzja
+          authn pozostaje niezmieniona}. Dlatego ciało
+          \texttt{AuditLoginModule} łapie wyjątki zamiast je propagować.
+\end{itemize}
+
+% =====================================================================
+\section{Scenariusze weryfikacyjne}
+% =====================================================================
+
+Wszystkie poniższe wywołania zakładają, że aplikacja jest uruchomiona
+na \texttt{localhost:8080}.
+
+\subsection{Scenariusz 1: logowanie single-factor (\texttt{user})}
+
+\begin{lstlisting}[style=bashstyle]
+$ curl -i -c jar.txt -X POST http://localhost:8080/api/auth/login \
+       -H 'Content-Type: application/json' \
+       -d '{"username":"user","password":"user"}'
+\end{lstlisting}
+
+\noindent
+\textbf{Oczekiwany wynik:} \texttt{HTTP/1.1~200~OK} oraz ciało:
+
+\begin{lstlisting}[style=bashstyle]
+{"username":"user","authorities":["ROLE_USER"]}
+\end{lstlisting}
+
+\noindent
+Plik \texttt{jar.txt} zawiera ciasteczko \texttt{JSESSIONID}. Wykorzystamy
+je w~kolejnych żądaniach:
+
+\begin{lstlisting}[style=bashstyle]
+$ curl -s -o /dev/null -w "%{http_code}\n" -b jar.txt \
+       http://localhost:8080/api/notes              # 200 (lista notatek)
+
+$ curl -s -o /dev/null -w "%{http_code}\n" -b jar.txt \
+       http://localhost:8080/api/admin/stats        # 403 (admin only)
+\end{lstlisting}
+
+\noindent
+\textbf{Komentarz:} użytkownik \texttt{user} nie posiada roli
+\texttt{ADMIN}, więc Spring~Security zwraca \texttt{403~Forbidden} na
+endpointy admina. Sam JAAS przeszedł poprawnie -- to autoryzacja
+\emph{na poziomie filtra} odrzuciła żądanie.
+
+\subsection{Scenariusz 2: admin bez TOTP (\textit{fail-closed})}
+
+\begin{lstlisting}[style=bashstyle]
+$ curl -i -X POST http://localhost:8080/api/auth/login \
+       -H 'Content-Type: application/json' \
+       -d '{"username":"admin","password":"admin"}'
+\end{lstlisting}
+
+\noindent
+\textbf{Oczekiwany wynik:} \texttt{HTTP/1.1~401~Unauthorized} oraz ciało:
+
+\begin{lstlisting}[style=bashstyle]
+{"error":"TOTP code required"}
+\end{lstlisting}
+
+\noindent
+\textbf{Komentarz:} \texttt{BcryptDbLoginModule} zwrócił sukces, ale
+\texttt{TotpLoginModule} z~flagą \texttt{REQUISITE} przerwał stack,
+ponieważ konto \texttt{admin} ma~enrolled TOTP, a~klient nie podał
+kodu. Jest to \emph{właściwy} przebieg fail-closed -- konto chronione
+MFA nie loguje się, gdy braknie drugiego czynnika.
+
+\subsection{Scenariusz 3: admin z~TOTP -- pełne MFA}
+
+Sekret TOTP konta \texttt{admin} jest predefiniowany jako
+\texttt{JBSWY3DPEHPK3PXP} (Base32). Aktualny kod 6-cyfrowy można
+wygenerować w~aplikacji~TOTP (\textit{Google Authenticator},
+\textit{FreeOTP}, \textit{Authy}) po~ręcznym dodaniu klucza
+(issuer: \texttt{zti-jaas-demo}, account: \texttt{admin}, algorytm
+SHA-1, krok 30~s, 6~cyfr) lub z~poziomu wiersza poleceń:
+
+\begin{lstlisting}[style=bashstyle]
+# wariant A: oathtool (Linux/macOS, pakiet "oath-toolkit")
+$ oathtool --totp -b JBSWY3DPEHPK3PXP
+
+# wariant B: Python (jednolinijkowiec, dziala wszedzie)
+$ python -c "import hmac,hashlib,struct,time,base64; \
+    k=base64.b32decode('JBSWY3DPEHPK3PXP'); \
+    c=int(time.time()//30); \
+    d=hmac.new(k,struct.pack('>Q',c),hashlib.sha1).digest(); \
+    o=d[-1]&0x0F; \
+    n=struct.unpack('>I',d[o:o+4])[0]&0x7FFFFFFF; \
+    print(f'{n%1000000:06d}')"
+\end{lstlisting}
+
+\noindent
+Mając kod (np.\ \texttt{178583}):
+
+\begin{lstlisting}[style=bashstyle]
+$ TOTP=178583
+$ curl -i -c admin.txt -X POST http://localhost:8080/api/auth/login \
+       -H 'Content-Type: application/json' \
+       -d "{\"username\":\"admin\",\"password\":\"admin\",\"totpCode\":\"$TOTP\"}"
+\end{lstlisting}
+
+\noindent
+\textbf{Oczekiwany wynik:} \texttt{HTTP/1.1~200~OK}, role
+\texttt{ROLE\_ADMIN}~+~\texttt{ROLE\_USER} w~ciele odpowiedzi.
+
+\begin{lstlisting}[style=bashstyle]
+$ curl -s -o /dev/null -w "%{http_code}\n" -b admin.txt \
+       http://localhost:8080/api/admin/stats       # 200
+\end{lstlisting}
+
+\subsection{Scenariusz 4: błędny kod TOTP}
+
+\begin{lstlisting}[style=bashstyle]
+$ curl -s -o /dev/null -w "%{http_code}\n" -X POST \
+       http://localhost:8080/api/auth/login \
+       -H 'Content-Type: application/json' \
+       -d '{"username":"admin","password":"admin","totpCode":"000000"}'
+# 401
+\end{lstlisting}
+
+\noindent
+\textbf{Komentarz:} drugi moduł odrzuca wymyślony kod, mimo że hasło było
+poprawne. Brak logowania = brak ciasteczka sesyjnego.
+
+% =====================================================================
+\section{AGH-Vault -- praca z~sekretami}
+% =====================================================================
+
+Po zalogowaniu (Scenariusz 1 lub~3) aplikacja udostępnia REST-owy CRUD
+nad~tabelą \texttt{note}. \emph{Treść} każdej notatki jest szyfrowana
+AES-em w~serwisie \texttt{NoteEncryptor} przed zapisem do~bazy; tytuł
+pozostaje jawny (do indeksowania i~wyświetlania listy). Tylko właściciel
+notatki może ją odczytać.
+
+\subsection{Lista własnych notatek}
+
+\begin{lstlisting}[style=bashstyle]
+$ curl -s -b jar.txt http://localhost:8080/api/notes | jq
+[
+  { "id": 2, "title": "Pomysl na projekt",
+    "content": "Webhook handler integrujacy 3 dostawcow MFA: ...",
+    "createdAt": "...", "updatedAt": "..." },
+  { "id": 1, "title": "Notatki z wykladu",
+    "content": "JAAS = Java Authentication and Authorization Service. ...",
+    ... }
+]
+\end{lstlisting}
+
+\noindent
+Pole \texttt{content} zwracane przez API jest \emph{już~odszyfrowane}
+po~stronie serwera. W~tabeli \texttt{note} (konsola H2 pod \texttt{/h2})
+te same dane są widoczne jako \texttt{content\_cipher} -- ciąg
+szesnastkowy (AES-256~CBC z~kluczem pochodnym PBKDF2-HMAC-SHA-1, wynik
+wytwarzany przez \texttt{Encryptors.text} ze Spring~Security~Crypto)~--
+dowód, że szyfrowanie działa.
+
+\subsection{Tworzenie nowej notatki}
+
+Endpointy mutujące (\texttt{POST}/\texttt{PUT}/\texttt{DELETE} pod
+\texttt{/api/notes/**}) są chronione mechanizmem CSRF
+(\texttt{CookieCsrfTokenRepository}). Należy najpierw odczytać
+ciasteczko \texttt{XSRF-TOKEN} ustawiane przez serwer, a~następnie
+przekazać jego wartość w~nagłówku \texttt{X-XSRF-TOKEN}:
+
+\begin{lstlisting}[style=bashstyle]
+# 1) odswiez ciasteczko XSRF-TOKEN (filtr CsrfCookieFilter
+#    "eagerly" rozwiazuje token przy kazdym zadaniu).
+$ curl -s -b jar.txt -c jar.txt http://localhost:8080/api/auth/me >/dev/null
+
+# 2) wyciagnij wartosc tokenu z pliku ciasteczek (siodma kolumna
+#    formatu Netscape cookies.txt).
+$ TOKEN=$(awk '$6=="XSRF-TOKEN"{print $7}' jar.txt)
+
+# 3) POST /api/notes z naglowkiem X-XSRF-TOKEN
+$ curl -s -b jar.txt -X POST http://localhost:8080/api/notes \
+       -H "Content-Type: application/json" \
+       -H "X-XSRF-TOKEN: $TOKEN" \
+       -d '{"title":"Klucz do AGH SSH","content":"ssh-ed25519 AAAA..."}'
+\end{lstlisting}
+
+\noindent
+Logowanie i~wylogowanie (\texttt{/api/auth/login}, \texttt{/api/auth/logout})
+oraz konsola H2 (\texttt{/h2/**}) są wyłączone z~kontroli CSRF (zob.\
+\texttt{ignoringRequestMatchers} w~\texttt{SecurityConfig}). UI
+w~repozytorium (\texttt{src/main/resources/static/index.html}) sam
+odczytuje ciasteczko \texttt{XSRF-TOKEN} i~dołącza nagłówek
+\texttt{X-XSRF-TOKEN} do~każdego żądania mutującego, dlatego z~poziomu
+przeglądarki (\texttt{http://localhost:8080}) cały scenariusz przebiega
+bez ręcznych operacji na~tokenie.
+
+\subsection{Panel administratora}
+
+Po zalogowaniu jako \texttt{admin} (Scenariusz~3) dostępne są trzy nowe
+endpointy:
+
+\begin{lstlisting}[style=bashstyle]
+$ curl -s -b admin.txt http://localhost:8080/api/admin/stats | jq
+{ "users": 2, "notes": 4,
+  "loginAttempts": 3, "loginSuccess": 3, "loginFail": 0 }
+
+$ curl -s -b admin.txt 'http://localhost:8080/api/admin/audit?limit=5' | jq
+[ { "id": 3, "username": "admin", "success": true,
+    "reason": "ok", "timestamp": "..." }, ... ]
+
+$ curl -s -b admin.txt http://localhost:8080/api/admin/users | jq
+[ { "id": 1, "username": "user",  "roles": ["USER"],         "mfaEnrolled": false },
+  { "id": 2, "username": "admin", "roles": ["ADMIN","USER"], "mfaEnrolled": true  } ]
+\end{lstlisting}
+
+\noindent
+\textbf{Audit log jest produktem trzeciego modułu stacka.} Każdy poprzedni
+scenariusz (1--4) zostawił wpis w~tabeli \texttt{login\_audit}: udane
+logowanie ma \texttt{success=true} z~powodem \texttt{ok}, niepowodzenia
+(np.~brak TOTP, zły TOTP) -- \texttt{success=false} z~powodem
+\texttt{aborted by stack}. \emph{Żaden kontroler ani filtr nie zna
+o~tym pojęcia} -- \texttt{AuditLoginModule} jest jedynym miejscem,
+w~którym audit się rodzi.
+
+\subsubsection*{Demonstracja w UI}
+
+W~przeglądarce panel admina pokazuje statystyki jako kartki, audit log
+jako tabelę z~kolorowymi pillami (zielone OK, czerwone FAIL), a~listę
+kont z~oznaczeniem flagi MFA. Po~każdym logowaniu wystarczy kliknąć
+,,Odśwież dane admina'' aby zobaczyć nowy wpis -- doskonała ilustracja
+\texttt{OPTIONAL} flagi w~działaniu.
+
+% =====================================================================
+\section{Self-enrollment drugiego czynnika}
+% =====================================================================
+
+Endpoint \texttt{POST~/api/totp/enroll} pozwala dowolnemu zalogowanemu
+użytkownikowi wygenerować i~zapisać własny sekret TOTP. Po~enrollu
+kolejne logowania z~jego konta wymagają drugiego czynnika.
+
+\begin{lstlisting}[style=bashstyle]
+# kontynuacja po Scenariuszu 1: jestesmy zalogowani jako "user"
+$ curl -s -b jar.txt -X POST http://localhost:8080/api/totp/enroll | jq
+{
+  "secret": "VXJB2K6JWAGSI4...",
+  "qr":     "data:image/png;base64,iVBORw0KGgoAAA...",
+  "note":   "Zeskanuj QR w Google Authenticator. Nastepne logowanie wymaga TOTP."
+}
+\end{lstlisting}
+
+\noindent
+Pole \texttt{qr} jest gotowym data-URI, które można otworzyć w~przeglądarce
+(skopiować całą wartość do paska adresu) -- pojawi się obraz QR
+do~zeskanowania. Alternatywnie -- ręczne dodanie sekretu w~aplikacji TOTP.
+
+\subsection{Weryfikacja}
+
+\begin{lstlisting}[style=bashstyle]
+# wylogowanie sie
+$ curl -s -b jar.txt -X POST http://localhost:8080/api/auth/logout
+
+# proba logowania user/user bez kodu (powinno teraz 401)
+$ curl -s -o /dev/null -w "%{http_code}\n" -X POST \
+       http://localhost:8080/api/auth/login \
+       -H 'Content-Type: application/json' \
+       -d '{"username":"user","password":"user"}'
+# 401   <-- bylo 200, teraz wymaga TOTP
+\end{lstlisting}
+
+\noindent
+Jest to ładny przykład tego, że \emph{stack JAAS} pozostał niezmieniony
+(dalej dwa moduły z~flagami \texttt{REQUIRED}/\texttt{REQUISITE}). Decyzja
+o~tym, czy konto wymaga drugiego czynnika, jest ulokowana \emph{w danych}
+(kolumna \texttt{totp\_secret}), nie w~konfiguracji bezpieczeństwa.
+
+% =====================================================================
+\section{Najczęstsze problemy}
+% =====================================================================
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{} p{4.5cm} X @{}}
+\toprule
+\textbf{Objaw} & \textbf{Diagnoza i~rozwiązanie} \\
+\midrule
+
+\texttt{LoginException: Bad TOTP code}
+& Czas systemowy klienta lub serwera odbiega o~więcej niż okno tolerancji
+  (domyślnie 1 krok = 30~s). Synchronizuj zegary (\texttt{w32tm /resync}
+  / \texttt{chronyc sources}). \\
+
+\addlinespace
+\texttt{401 TOTP code required} przy koncie \texttt{user}
+& Konto przeszło wcześniej self-enrollment (sekcja~7) lub administrator
+  ręcznie ustawił \texttt{totp\_secret} w~bazie. Aby cofnąć:
+  \texttt{UPDATE app\_user SET totp\_secret = NULL WHERE username = 'user';}
+  w konsoli H2 (\texttt{/h2}). \\
+
+\addlinespace
+Port \texttt{8080} zajęty
+& Zmień w~pliku \texttt{application.yml} (\texttt{server.port:~8081}) lub
+  ubij konkurencyjny proces:
+  \texttt{lsof -i :8080} (Linux/macOS) /
+  \texttt{netstat -ano | findstr :8080} (Windows). \\
+
+\addlinespace
+\texttt{IllegalStateException:} \texttt{BcryptDbLoginModule requires
+'userLookup' and 'passwordEncoder' options}
+& Konfiguracja JAAS została zmodyfikowana i~brakuje wpisów w~mapie
+  \texttt{options}. Por.\ sekcja~6: każdy \texttt{LoginModule}
+  potrzebuje konkretnych kluczy. \\
+
+\addlinespace
+H2 console pokazuje pustą tabelę \texttt{app\_user}
+& \texttt{Seeder} uruchamia się tylko gdy \texttt{users.count() == 0}.
+  Możliwe że poprzednia sesja zapisała wiersze, a~obecna używa pliku
+  zamiast pamięci. Domyślny \texttt{spring.datasource.url} =
+  \texttt{jdbc:h2:mem:jaasdemo} -- in-memory, znika po restart\'cie. \\
+
+\addlinespace
+\texttt{Connection refused} z~kontenera Docker
+& Aplikacja w~kontenerze nasłuchuje na \texttt{0.0.0.0:8080}, na
+  hoście wystawiona jako \texttt{8080:8080}. Sprawdź, czy port hosta nie
+  jest zablokowany przez firewall lub nie używa go inny serwis. \\
+
+\bottomrule
+\end{tabularx}
+\caption{Typowe problemy przy uruchamianiu i~ich rozwiązania.}
+\end{table}
+
+% =====================================================================
+\section{Możliwe rozszerzenia}
+% =====================================================================
+
+Wyróżnić można kilka kierunków, w~których można rozbudować przykład.
+\emph{Każdy z~nich nie wymaga zmian w~kontrolerach ani we frontendzie}
+-- to siła pluggable~authentication.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{LDAP/AD jako źródło użytkowników} -- dopisać
+          \texttt{LdapBindLoginModule} jako moduł alternatywny
+          z~flagą~\texttt{SUFFICIENT} przed \texttt{BcryptDbLoginModule},
+          aby pierwszy działający dawał OK.
+    \item \textbf{Rozszerzenie audit} -- aktualny \texttt{AuditLoginModule}
+          loguje wyłącznie nazwę użytkownika i~powód. Naturalnym
+          rozszerzeniem jest dorzucenie IP klienta (przez \texttt{HttpServletRequest}
+          w~thread-local) lub User-Agent, oraz okno czasowe rate-limit per~konto.
+    \item \textbf{Kerberos / SSO} -- standardowy \texttt{Krb5LoginModule}
+          (z~JDK) jako pierwszy sufficient, by w~domenie AD logować się
+          biletem zamiast hasłem.
+    \item \textbf{Hardware key (FIDO2/WebAuthn)} -- własny
+          \texttt{Webauthn\-LoginModule} jako alternatywny drugi czynnik
+          obok TOTP. Wymaga rozbudowy \texttt{Callback}-ów i~niezależnego
+          enrollment flow.
+\end{itemize}
+
+% =====================================================================
+\section{Podsumowanie}
+% =====================================================================
+
+Aplikacja \texttt{zti-jaas-demo} (,,AGH-Vault'') pokazuje, że JAAS
+w~roku 2026 nie jest muzealny: poprawnie integruje się ze Spring~Security~6,
+można go budować bez pliku \texttt{jaas.conf}, bez \texttt{SecurityManager}-a
+(zgodnie z~JEP~411~\cite{JEP411}) i~bez utraty głównej zalety, jaką jest
+deklaratywne stackowanie modułów uwierzytelniających. Trzy moduły --
+\texttt{REQUIRED} BCrypt, \texttt{REQUISITE} TOTP, \texttt{OPTIONAL} Audit
+-- wspólnie realizują uwierzytelnianie, MFA i~obserwowalność, każdy
+w~osobnej, wymienialnej klasie. Czytelnik przechodząc przez scenariusze
+otrzymał działającą bazę, na której może oprzeć eksperymenty
+z~uwierzytelnianiem wielokrotnym, integracją z~LDAP, Kerberosem, FIDO2
+lub innym egzotycznym mechanizmem -- na każdy z~nich JAAS daje
+gotowe ,,gniazdo''.
+
+% =====================================================================
+\bibliographystyle{plain}
+\bibliography{bibliography}
+
+\end{document}
