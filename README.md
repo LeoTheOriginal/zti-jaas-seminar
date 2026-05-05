@@ -1,7 +1,7 @@
 # Seminarium ZTI: JAAS
 
 - **Temat:** JAAS — Java Authentication and Authorization Service
-- **Autor:** Dawid Piotrowski (`dpiotrowski@student.agh.edu.pl`)
+- **Autor:** Dawid Piotrowski (`ginger@student.agh.edu.pl`)
 - **Prowadzący:** dr inż. Antoni Dydejczyk · grupa seminaryjna 1
 - **Termin prezentacji:** 18 maja 2026
 
